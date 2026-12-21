@@ -25,6 +25,8 @@ https://github.com/ajeetdsouza/zoxide
 {tab}<bold>_ZO_DATA_DIR</bold>        {tab}Path for zoxide data files
 {tab}<bold>_ZO_ECHO</bold>            {tab}Print the matched directory before navigating to it when set to 1
 {tab}<bold>_ZO_EXCLUDE_DIRS</bold>    {tab}List of directory globs to be excluded
+{tab}<bold>_ZO_FALLBACK</bold>        {tab}Set to 0 to disable filesystem fallback when no database match is found
+{tab}<bold>_ZO_FALLBACK_DEPTH</bold>  {tab}Maximum depth for filesystem fallback search (default 8)
 {tab}<bold>_ZO_FZF_OPTS</bold>        {tab}Custom flags to pass to fzf
 {tab}<bold>_ZO_HALFLIFE_DAYS</bold>{tab}Half-life (days) for exponential time decay of scores (default 7)
 {tab}<bold>_ZO_MAXAGE</bold>          {tab}Maximum total age after which entries start getting deleted

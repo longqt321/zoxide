@@ -99,3 +99,22 @@ pub fn maxage() -> Result<Rank> {
 pub fn resolve_symlinks() -> bool {
     env::var_os("_ZO_RESOLVE_SYMLINKS").is_some_and(|var| var == "1")
 }
+
+pub fn fallback_enabled() -> bool {
+    env::var_os("_ZO_FALLBACK").is_none_or(|var| var != "0")
+}
+
+pub fn fallback_depth() -> Result<usize> {
+    const DEFAULT_DEPTH: usize = 8;
+    match env::var_os("_ZO_FALLBACK_DEPTH") {
+        Some(depth) => {
+            let depth = depth.to_str().context("invalid unicode in _ZO_FALLBACK_DEPTH")?;
+            let depth = depth.parse::<usize>().with_context(|| {
+                format!("unable to parse _ZO_FALLBACK_DEPTH as an integer: {depth}")
+            })?;
+            ensure!(depth > 0, "_ZO_FALLBACK_DEPTH must be greater than zero");
+            Ok(depth)
+        }
+        None => Ok(DEFAULT_DEPTH),
+    }
+}

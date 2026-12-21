@@ -4,6 +4,7 @@ mod cmd;
 mod config;
 mod db;
 mod error;
+mod fs_search;
 mod import;
 mod shell;
 mod util;

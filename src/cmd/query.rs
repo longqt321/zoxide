@@ -1,11 +1,13 @@
+use std::borrow::Cow;
 use std::io::{self, Write};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 use crate::cmd::{Query, Run};
 use crate::config;
 use crate::db::{self, Database, Dir, Epoch, Rank, StreamOptions};
-use crate::error::BrokenPipeHandler;
+use crate::error::{BrokenPipeHandler, SilentExit};
+use crate::fs_search::{self, SearchOptions};
 use crate::util::{self, Fzf, FzfChild};
 
 impl Run for Query {
@@ -26,34 +28,45 @@ impl Query {
         if !self.all {
             options = options.with_exists(true).with_resolve_symlinks(config::resolve_symlinks());
         }
-        let stream = db::stream(db, options);
-
-        if self.interactive {
-            self.query_interactive(stream, now, halflife)
-        } else if self.list {
-            self.query_list(stream, now, halflife)
-        } else {
-            self.query_first(stream, now, halflife)
+        if self.list {
+            let stream = db::stream(db, options);
+            return self.query_list(stream, now, halflife);
         }
+
+        let dirs: Vec<Dir<'_>> = db::stream(db, options).collect();
+        let had_any = !dirs.is_empty();
+        let matched: Vec<Dir<'_>> = dirs
+            .into_iter()
+            .filter(|dir| Some(dir.path.as_ref()) != self.exclude.as_deref())
+            .collect();
+        if matched.is_empty() {
+            if had_any {
+                return if self.interactive {
+                    Err(anyhow!("no match found"))
+                } else {
+                    Err(anyhow!("you are already in the only match"))
+                };
+            }
+            return self.query_fallback(now, halflife);
+        }
+        if self.interactive {
+            return self.query_interactive(matched, now, halflife);
+        }
+        self.query_first(&matched[0], now, halflife)
     }
 
-    fn query_interactive<'a>(
-        &self,
-        mut stream: impl Iterator<Item = Dir<'a>>,
-        now: Epoch,
-        halflife: Rank,
-    ) -> Result<()> {
+    fn query_interactive<'a>(&self, dirs: Vec<Dir<'a>>, now: Epoch, halflife: Rank) -> Result<()> {
         let mut fzf = Self::get_fzf()?;
-        let selection = loop {
-            match stream.next() {
-                Some(dir) if Some(dir.path.as_ref()) == self.exclude.as_deref() => continue,
-                Some(dir) => {
-                    if let Some(selection) = fzf.write(&dir, now, halflife)? {
-                        break selection;
-                    }
-                }
-                None => break fzf.wait()?,
+        let mut selection = None;
+        for dir in dirs {
+            if let Some(found) = fzf.write(&dir, now, halflife)? {
+                selection = Some(found);
+                break;
             }
+        }
+        let selection = match selection {
+            Some(selection) => selection,
+            None => fzf.wait()?,
         };
 
         let stdout = &mut io::stdout();
@@ -81,22 +94,64 @@ impl Query {
         Ok(())
     }
 
-    fn query_first<'a>(
-        &self,
-        stream: impl Iterator<Item = Dir<'a>>,
-        now: Epoch,
-        halflife: Rank,
-    ) -> Result<()> {
+    fn query_first(&self, dir: &Dir<'_>, now: Epoch, halflife: Rank) -> Result<()> {
         let handle = &mut io::stdout();
-
-        let mut stream = stream.peekable();
-        stream.peek().context("no match found")?;
-        let dir = stream
-            .find(|dir| Some(dir.path.as_ref()) != self.exclude.as_deref())
-            .context("you are already in the only match")?;
-
         let dir = if self.score { dir.display().with_score(now, halflife) } else { dir.display() };
         writeln!(handle, "{dir}").pipe_exit("stdout")
+    }
+
+    fn query_fallback(&self, now: Epoch, halflife: Rank) -> Result<()> {
+        if !config::fallback_enabled() {
+            return Err(anyhow!("no match found"));
+        }
+        let exclude_dirs = config::exclude_dirs()?;
+        let depth = config::fallback_depth()?;
+        let candidates = fs_search::find(SearchOptions {
+            keywords: &self.keywords,
+            base_dir: self.base_dir.as_deref(),
+            exclude: self.exclude.as_deref(),
+            exclude_dirs: &exclude_dirs,
+            depth: Some(depth),
+        })?;
+        match candidates.len() {
+            0 => Err(anyhow!("no match found")),
+            1 => self.write_fallback_path(&candidates[0]),
+            _ => match self.pick_fallback(&candidates, now, halflife) {
+                Ok(selection) => self.write_fallback_selection(&selection),
+                Err(err) => {
+                    if err.downcast_ref::<SilentExit>().is_none() {
+                        for candidate in &candidates {
+                            eprintln!("{candidate}");
+                        }
+                    }
+                    Err(err)
+                }
+            },
+        }
+    }
+
+    fn write_fallback_path(&self, path: &str) -> Result<()> {
+        let handle = &mut io::stdout();
+        writeln!(handle, "{path}").pipe_exit("stdout")
+    }
+
+    fn write_fallback_selection(&self, selection: &str) -> Result<()> {
+        let stdout = &mut io::stdout();
+        let path = selection.get(7..).context("could not read selection from fzf")?;
+        write!(stdout, "{path}").pipe_exit("stdout")?;
+        stdout.flush().pipe_exit("stdout")
+    }
+
+    fn pick_fallback(&self, candidates: &[String], now: Epoch, halflife: Rank) -> Result<String> {
+        let mut fzf = Self::get_fzf()?;
+        for candidate in candidates {
+            let dir =
+                Dir { path: Cow::Borrowed(candidate.as_str()), rank: 0.0, last_accessed: now };
+            if let Some(selection) = fzf.write(&dir, now, halflife)? {
+                return Ok(selection);
+            }
+        }
+        fzf.wait()
     }
 
     fn get_fzf() -> Result<FzfChild> {
