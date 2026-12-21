@@ -3,13 +3,13 @@ use std::ops::Range;
 use std::path::Path;
 use std::{fs, path};
 
-use crate::db::{Database, Dir, Epoch};
-use crate::util::{self, MONTH};
+use crate::db::{Database, Dir, Epoch, Rank};
+use crate::util::{self, DAY, MONTH};
 
 /// Yields matching directories from highest to lowest score, removing stale
 /// ones.
 pub fn stream<'a>(db: &mut Database<'a>, options: StreamOptions) -> impl Iterator<Item = Dir<'a>> {
-    db.sort_by_score(options.now);
+    db.sort_by_score(options.now, options.halflife);
     let idxs = (0..db.dirs().len()).rev();
     Stream { db, idxs, options }
 }
@@ -113,6 +113,9 @@ pub struct StreamOptions {
     /// The current time.
     now: Epoch,
 
+    /// Half-life in seconds for exponential time decay of scores.
+    halflife: Rank,
+
     /// Only directories matching these keywords will be returned.
     keywords: Vec<String>,
 
@@ -135,6 +138,7 @@ impl StreamOptions {
     pub fn new(now: Epoch) -> Self {
         StreamOptions {
             now,
+            halflife: 7.0 * DAY as Rank,
             keywords: Vec::new(),
             exists: false,
             resolve_symlinks: false,
@@ -149,6 +153,11 @@ impl StreamOptions {
         I::Item: AsRef<str>,
     {
         self.keywords = keywords.into_iter().map(util::to_lowercase).collect();
+        self
+    }
+
+    pub fn with_halflife(mut self, halflife: Rank) -> Self {
+        self.halflife = halflife;
         self
     }
 

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::cmd::{Query, Run};
 use crate::config;
-use crate::db::{self, Database, Dir, Epoch, StreamOptions};
+use crate::db::{self, Database, Dir, Epoch, Rank, StreamOptions};
 use crate::error::BrokenPipeHandler;
 use crate::util::{self, Fzf, FzfChild};
 
@@ -17,8 +17,10 @@ impl Run for Query {
 impl Query {
     fn query(&self, db: &mut Database<'_>) -> Result<()> {
         let now = util::current_time()?;
+        let halflife = config::halflife()?;
 
         let mut options = StreamOptions::new(now)
+            .with_halflife(halflife)
             .with_keywords(self.keywords.iter().map(|s| s.as_str()))
             .with_base_dir(self.base_dir.clone());
         if !self.all {
@@ -27,11 +29,11 @@ impl Query {
         let stream = db::stream(db, options);
 
         if self.interactive {
-            self.query_interactive(stream, now)
+            self.query_interactive(stream, now, halflife)
         } else if self.list {
-            self.query_list(stream, now)
+            self.query_list(stream, now, halflife)
         } else {
-            self.query_first(stream, now)
+            self.query_first(stream, now, halflife)
         }
     }
 
@@ -39,13 +41,14 @@ impl Query {
         &self,
         mut stream: impl Iterator<Item = Dir<'a>>,
         now: Epoch,
+        halflife: Rank,
     ) -> Result<()> {
         let mut fzf = Self::get_fzf()?;
         let selection = loop {
             match stream.next() {
                 Some(dir) if Some(dir.path.as_ref()) == self.exclude.as_deref() => continue,
                 Some(dir) => {
-                    if let Some(selection) = fzf.write(&dir, now)? {
+                    if let Some(selection) = fzf.write(&dir, now, halflife)? {
                         break selection;
                     }
                 }
@@ -63,16 +66,27 @@ impl Query {
         stdout.flush().pipe_exit("stdout")
     }
 
-    fn query_list<'a>(&self, stream: impl Iterator<Item = Dir<'a>>, now: Epoch) -> Result<()> {
+    fn query_list<'a>(
+        &self,
+        stream: impl Iterator<Item = Dir<'a>>,
+        now: Epoch,
+        halflife: Rank,
+    ) -> Result<()> {
         let handle = &mut io::stdout().lock();
         for dir in stream.filter(|dir| Some(dir.path.as_ref()) != self.exclude.as_deref()) {
-            let dir = if self.score { dir.display().with_score(now) } else { dir.display() };
+            let dir =
+                if self.score { dir.display().with_score(now, halflife) } else { dir.display() };
             writeln!(handle, "{dir}").pipe_exit("stdout")?;
         }
         Ok(())
     }
 
-    fn query_first<'a>(&self, stream: impl Iterator<Item = Dir<'a>>, now: Epoch) -> Result<()> {
+    fn query_first<'a>(
+        &self,
+        stream: impl Iterator<Item = Dir<'a>>,
+        now: Epoch,
+        halflife: Rank,
+    ) -> Result<()> {
         let handle = &mut io::stdout();
 
         let mut stream = stream.peekable();
@@ -81,7 +95,7 @@ impl Query {
             .find(|dir| Some(dir.path.as_ref()) != self.exclude.as_deref())
             .context("you are already in the only match")?;
 
-        let dir = if self.score { dir.display().with_score(now) } else { dir.display() };
+        let dir = if self.score { dir.display().with_score(now, halflife) } else { dir.display() };
         writeln!(handle, "{dir}").pipe_exit("stdout")
     }
 

@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use anyhow::Result;
 
 use crate::cmd::{Edit, EditCommand, Run};
+use crate::config;
 use crate::db;
 use crate::error::BrokenPipeHandler;
 use crate::util::{self, Fzf, FzfChild};
@@ -10,6 +11,7 @@ use crate::util::{self, Fzf, FzfChild};
 impl Run for Edit {
     fn run(&self) -> Result<()> {
         let now = util::current_time()?;
+        let halflife = config::halflife()?;
         db::with(|db| match &self.cmd {
             Some(cmd) => {
                 match cmd {
@@ -24,13 +26,17 @@ impl Run for Edit {
 
                 let stdout = &mut io::stdout().lock();
                 for dir in db.dirs().iter().rev() {
-                    write!(stdout, "{}\0", dir.display().with_score(now).with_separator('\t'))
-                        .pipe_exit("fzf")?;
+                    write!(
+                        stdout,
+                        "{}\0",
+                        dir.display().with_score(now, halflife).with_separator('\t')
+                    )
+                    .pipe_exit("fzf")?;
                 }
                 Ok(())
             }
             None => {
-                db.sort_by_score(now);
+                db.sort_by_score(now, halflife);
                 db.save()?;
                 Self::get_fzf()?.wait()?;
                 Ok(())

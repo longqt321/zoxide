@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use glob::Pattern;
 
 use crate::db::Rank;
+use crate::util::DAY;
 
 pub fn data_dir() -> Result<PathBuf> {
     data_dir_from(data_local_dir)
@@ -67,6 +68,22 @@ pub fn exclude_dirs() -> Result<Vec<Pattern>> {
 
 pub fn fzf_opts() -> Option<OsString> {
     env::var_os("_ZO_FZF_OPTS")
+}
+
+pub fn halflife() -> Result<Rank> {
+    const DEFAULT_DAYS: Rank = 7.0;
+    let days = match env::var_os("_ZO_HALFLIFE_DAYS") {
+        Some(days) => {
+            let days = days.to_str().context("invalid unicode in _ZO_HALFLIFE_DAYS")?;
+            let days = days.parse::<Rank>().with_context(|| {
+                format!("unable to parse _ZO_HALFLIFE_DAYS as a number: {days}")
+            })?;
+            ensure!(days.is_finite() && days > 0.0, "_ZO_HALFLIFE_DAYS must be a positive number");
+            days
+        }
+        None => DEFAULT_DAYS,
+    };
+    Ok(days * DAY as Rank)
 }
 
 pub fn maxage() -> Result<Rank> {

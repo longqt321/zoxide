@@ -253,8 +253,10 @@ impl<'a> Database<'a> {
         self.dirty = true;
     }
 
-    pub fn sort_by_score(&mut self, now: Epoch) {
-        self.dirs.sort_unstable_by(|dir1, dir2| dir1.score(now).total_cmp(&dir2.score(now)));
+    pub fn sort_by_score(&mut self, now: Epoch, halflife: Rank) {
+        self.dirs.sort_unstable_by(|dir1, dir2| {
+            dir1.score(now, halflife).total_cmp(&dir2.score(now, halflife))
+        });
         self.dirty = true;
     }
 

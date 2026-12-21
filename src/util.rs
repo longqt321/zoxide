@@ -17,7 +17,6 @@ pub const SECOND: Epoch = 1;
 pub const MINUTE: Epoch = 60 * SECOND;
 pub const HOUR: Epoch = 60 * MINUTE;
 pub const DAY: Epoch = 24 * HOUR;
-pub const WEEK: Epoch = 7 * DAY;
 pub const MONTH: Epoch = 30 * DAY;
 
 pub struct Fzf(Command);
@@ -121,9 +120,14 @@ impl Fzf {
 pub struct FzfChild(Child);
 
 impl FzfChild {
-    pub fn write(&mut self, dir: &Dir, now: Epoch) -> Result<Option<String>> {
+    pub fn write(
+        &mut self,
+        dir: &Dir,
+        now: Epoch,
+        halflife: crate::db::Rank,
+    ) -> Result<Option<String>> {
         let handle = self.0.stdin.as_mut().unwrap();
-        match write!(handle, "{}\0", dir.display().with_score(now).with_separator('\t')) {
+        match write!(handle, "{}\0", dir.display().with_score(now, halflife).with_separator('\t')) {
             Ok(()) => Ok(None),
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => self.wait().map(Some),
             Err(e) => Err(e).context("could not write to fzf"),
